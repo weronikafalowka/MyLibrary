@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import kotlinx.coroutines.launch
 
 private val Purple = Color(0xFF6553CC)
@@ -544,7 +545,7 @@ private fun DiscoverScreen(existingBooks: List<Book>, onBack: () -> Unit, onAdd:
         recentSearches.removeAll { it.equals(phrase, ignoreCase = true) }
         recentSearches.add(0, phrase)
         while (recentSearches.size > 5) recentSearches.removeAt(recentSearches.lastIndex)
-        preferences.edit().putString("queries", recentSearches.joinToString("\n")).apply()
+        preferences.edit { putString("queries", recentSearches.joinToString("\n")) }
         scope.launch {
             loading = true
             error = null
@@ -585,7 +586,7 @@ private fun DiscoverScreen(existingBooks: List<Book>, onBack: () -> Unit, onAdd:
                         fontWeight = FontWeight.Bold, color = Navy)
                     TextButton(onClick = {
                         recentSearches.clear()
-                        preferences.edit().remove("queries").apply()
+                        preferences.edit { remove("queries") }
                     }) { Text("Wyczyść", fontSize = 12.sp, color = Purple) }
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
