@@ -91,10 +91,10 @@ data class Book(
 )
 
 // Porownanie tytulu i autora bez rozrozniania wielkosci liter i nadmiarowych spacji.
-private fun normalizedBookText(value: String): String =
+fun normalizedBookText(value: String): String =
     value.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.ROOT)
 
-private fun isDuplicateBook(books: List<Book>, title: String, author: String, excludeId: Int? = null): Boolean =
+fun isDuplicateBook(books: List<Book>, title: String, author: String, excludeId: Int? = null): Boolean =
     books.any { book ->
         book.id != excludeId &&
                 normalizedBookText(book.title) == normalizedBookText(title) &&
