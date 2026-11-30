@@ -1,0 +1,62 @@
+
+name: MyLibrary Backend CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    name: Testy FastAPI
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v6
+
+      - name: Skonfiguruj Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Zainstaluj zaleznosci
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest httpx
+
+      - name: Testy backendu
+        run: python -m pytest tests/test_api.py -v
+
+      - name: Uruchom serwer FastAPI
+        run: |
+          nohup python -m uvicorn main:app --host 127.0.0.1 --port 8000 > /tmp/mylibrary.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/mylibrary.log
+          exit 1
+
+      - name: Test integracyjny HTTP
+        run: python -m pytest tests/test_integration_http.py -v
+
+  docker-build:
+    name: Budowanie obrazu Docker
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Pobierz kod
+        uses: actions/checkout@v6
+
+      - name: Zbuduj obraz
+        run: docker build -t mylibrary-backend:test ./backend

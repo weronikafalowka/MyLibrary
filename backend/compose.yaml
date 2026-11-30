@@ -1,0 +1,15 @@
+
+services:
+  backend:
+    build: .
+    container_name: mylibrary-backend
+    ports:
+      - "8000:8000"
+    environment:
+      MYLIBRARY_DATABASE: /app/data/books.db
+    volumes:
+      - mylibrary_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  mylibrary_data:
