@@ -36,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,7 +50,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,72 +109,172 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Konwersja danych otrzymanych z FastAPI do modelu uzywanego przez ekrany.
+private fun BackendBook.toUiBook(): Book = Book(
+    id = id,
+    title = title,
+    author = author,
+    status = status,
+    description = description,
+    pages = pages.toString(),
+    genre = genre,
+    literature = literature
+)
+
 @Composable
 fun MyLibraryApp() {
-    val books = remember {
-        mutableStateListOf(
-            Book(1, "Biblioteka o północy", "Matt Haig", "Czytam", "Między życiem a śmiercią istnieje biblioteka. Każda książka to szansa, by sprawdzić, jak mogłoby wyglądać inne życie Nory.", "320", "Powieść", "Literatura piękna"),
-            Book(2, "Mały Książę", "Antoine de Saint-Exupéry", "Przeczytana", "Opowieść o podróży, przyjaźni i odpowiedzialności.", "96", "Baśń filozoficzna", "Literatura piękna"),
-            Book(3, "Czuły narrator", "Olga Tokarczuk", "Do przeczytania", "Zbiór esejów o literaturze i świecie.", "300", "Eseje", "Literatura faktu")
-        )
-    }
+    // Lista z bazy SQLite, a nie zestaw testowych ksiazek w pamieci.
+    val books = remember { mutableStateListOf<Book>() }
+    val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf("library") }
-    var selectedId by remember { mutableIntStateOf(1) }
+    var selectedId by remember { mutableStateOf<Int?>(null) }
     var editingId by remember { mutableStateOf<Int?>(null) }
-    var nextId by remember { mutableIntStateOf(4) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    suspend fun refreshBooks() {
+        val fromServer = BooksRepository.getBooks()
+        books.clear()
+        books.addAll(fromServer.map { it.toUiBook() })
+    }
+
+    // Pierwsze pobranie danych po uruchomieniu aplikacji.
+    LaunchedEffect(Unit) {
+        busy = true
+        try {
+            refreshBooks()
+        } catch (e: Exception) {
+            android.util.Log.e("MyLibraryAPI", "Blad pobierania ksiazek", e)
+            message = "Nie mozna pobrac biblioteki: ${e.message}"
+        } finally {
+            busy = false
+        }
+    }
+
+    // Akcje sieciowe sa wykonywane asynchronicznie. Nie blokujemy UI.
+    fun runAction(action: suspend () -> Unit) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            message = null
+            try {
+                action()
+            } catch (e: Exception) {
+                message = if (e.message?.contains("HTTP 409") == true) {
+                    "Ta ksiazka jest juz na Twojej polce."
+                } else {
+                    "Blad komunikacji z backendem: ${e.message}"
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = AppBackground) {
-        when (screen) {
-            "library" -> LibraryScreen(
-                books = books,
-                onAdd = { editingId = null; screen = "form" },
-                onOpen = { selectedId = it; screen = "details" },
-                onDiscover = { screen = "discover" }
-            )
-            "form" -> {
-                val edited = books.firstOrNull { it.id == editingId }
-                BookFormScreen(
-                    initial = edited,
+        Box(Modifier.fillMaxSize()) {
+            when (screen) {
+                "library" -> LibraryScreen(
+                    books = books,
+                    onAdd = { if (!busy) { editingId = null; screen = "form" } },
+                    onOpen = { if (!busy) { selectedId = it; screen = "details" } },
+                    onDiscover = { if (!busy) screen = "discover" }
+                )
+                "form" -> {
+                    val edited = books.firstOrNull { it.id == editingId }
+                    BookFormScreen(
+                        initial = edited,
+                        existingBooks = books,
+                        onBack = { if (!busy) screen = if (editingId == null) "library" else "details" },
+                        onSave = { title, author, status, literature, genre, pages, description ->
+                            if (!isDuplicateBook(books, title, author, edited?.id)) {
+                                val payload = BookPayload(
+                                    title = title,
+                                    author = author,
+                                    literature = literature,
+                                    genre = genre,
+                                    pages = pages.toIntOrNull() ?: 1,
+                                    description = description,
+                                    status = status
+                                )
+                                runAction {
+                                    if (edited == null) {
+                                        val added = BooksRepository.addBook(payload)
+                                        books.add(added.toUiBook())
+                                        screen = "library"
+                                    } else {
+                                        val updated = BooksRepository.updateBook(edited.id, payload)
+                                        val index = books.indexOfFirst { it.id == edited.id }
+                                        if (index >= 0) books[index] = updated.toUiBook()
+                                        selectedId = updated.id
+                                        screen = "details"
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+                "details" -> {
+                    val book = books.firstOrNull { it.id == selectedId }
+                    if (book == null) {
+                        LaunchedEffect(selectedId) { screen = "library" }
+                    } else {
+                        DetailsScreen(
+                            book = book,
+                            onBack = { if (!busy) screen = "library" },
+                            onEdit = { if (!busy) { editingId = book.id; screen = "form" } },
+                            onDelete = {
+                                runAction {
+                                    BooksRepository.deleteBook(book.id)
+                                    books.removeAll { it.id == book.id }
+                                    screen = "library"
+                                }
+                            }
+                        )
+                    }
+                }
+                "discover" -> DiscoverScreen(
                     existingBooks = books,
-                    onBack = { screen = if (editingId == null) "library" else "details" },
-                    onSave = { title, author, status, literature, genre, pages, description ->
-                        if (isDuplicateBook(books, title, author, edited?.id)) {
-                            // Formularz blokuje zapis duplikatu; dodatkowe zabezpieczenie danych.
-                        } else if (edited == null) {
-                            books.add(Book(nextId++, title, author, status, description, pages, genre, literature))
-                            screen = "library"
-                        } else {
-                            val index = books.indexOfFirst { it.id == edited.id }
-                            if (index >= 0) books[index] = edited.copy(title = title, author = author, status = status, description = description, pages = pages, genre = genre, literature = literature)
-                            selectedId = edited.id
-                            screen = "details"
+                    onBack = { if (!busy) screen = "library" },
+                    onAdd = { title, author ->
+                        if (!isDuplicateBook(books, title, author)) {
+                            runAction {
+                                val added = BooksRepository.addBook(
+                                    BookPayload(title = title, author = author)
+                                )
+                                books.add(added.toUiBook())
+                                screen = "library"
+                            }
                         }
                     }
                 )
             }
-            "details" -> {
-                val book = books.firstOrNull { it.id == selectedId }
-                if (book == null) {
-                    LaunchedEffect(Unit) { screen = "library" }
-                } else {
-                    DetailsScreen(
-                        book = book,
-                        onBack = { screen = "library" },
-                        onEdit = { editingId = book.id; screen = "form" },
-                        onDelete = { books.removeAll { it.id == book.id }; screen = "library" }
-                    )
-                }
-            }
-            "discover" -> DiscoverScreen(
-                existingBooks = books,
-                onBack = { screen = "library" },
-                onAdd = { title, author ->
-                    if (!isDuplicateBook(books, title, author)) {
-                        books.add(Book(nextId++, title, author, "Do przeczytania"))
-                        screen = "library"
+
+            // Pasek stanu oraz mozliwosc ponownego pobrania ksiazek.
+            if (busy || message != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color.White.copy(alpha = 0.96f))
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Laczenie z baza danych...", color = Navy, fontSize = 12.sp)
+                        }
+                    }
+                    if (message != null) {
+                        Text(message.orEmpty(), color = Color(0xFFB3261E), fontSize = 12.sp)
+                        TextButton(onClick = {
+                            message = null
+                            runAction { refreshBooks() }
+                        }) { Text("Pobierz ponownie") }
                     }
                 }
-            )
+            }
         }
     }
 }
@@ -574,7 +674,6 @@ private fun DiscoverScreen(existingBooks: List<Book>, onBack: () -> Unit, onAdd:
                 PurpleButton("Szukaj") { performSearch() }
             }
             Spacer(Modifier.height(10.dp))
-            Text("DEMO", fontSize = 11.sp, color = Color.Gray)
             Spacer(Modifier.height(16.dp))
 
             // Historia wyszukiwania znajduje się nad wynikami i jest zawsze widoczna,
