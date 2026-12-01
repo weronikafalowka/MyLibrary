@@ -13,3 +13,11 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Lokalne ustawienia Android Studio
+/.idea/androidTestResultsUserPreferences.xml
+/.idea/deploymentTargetSelector.xml
+
+# Lokalne klucze SSH - nigdy nie wysylac do repozytorium
+/klucz_biblioteka.txt
+/klucz_biblioteka.txt.pub
