@@ -36,11 +36,20 @@ data class BookPayload(
 object BooksRepository {
 
     // Adres backendu widziany przez emulator Androida
-    private const val BASE_URL = "http://127.0.0.1:8000"
+    private const val BASE_URL = "https://my-library-beta-ten.vercel.app"
+
 
 
     private val client = OkHttpClient.Builder()
         .proxy(java.net.Proxy.NO_PROXY)
+        .addInterceptor { chain ->
+            val request = chain.request()
+                .newBuilder()
+                .header("X-API-Key", BuildConfig.MYLIBRARY_API_KEY)
+                .build()
+
+            chain.proceed(request)
+        }
         .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
         .build()
 
