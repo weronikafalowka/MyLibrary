@@ -3,7 +3,9 @@ from pathlib import Path
 import os
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, status, Depends, Security
+from fastapi.security import APIKeyHeader
+import secrets
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import (
     Column, Integer, MetaData, String, Table, Text,
@@ -59,6 +61,31 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MyLibrary API", version="1.0.0", lifespan=lifespan)
+
+# Klucz wymagany przy korzystaniu z PostgreSQL.
+api_key_header = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False
+)
+
+def verify_api_key(key: str | None = Security(api_key_header)):
+    expected_key = os.getenv("API_KEY")
+
+    # Lokalna wersja SQLite nie wymaga klucza.
+    if engine.dialect.name == "sqlite" and not expected_key:
+        return
+
+    if not expected_key:
+        raise HTTPException(
+            status_code=503,
+            detail="API_KEY nie jest skonfigurowany"
+        )
+
+    if not key or not secrets.compare_digest(key, expected_key):
+        raise HTTPException(
+            status_code=401,
+            detail="Nieprawidlowy lub brakujacy klucz API"
+        )
 
 
 class BookInput(BaseModel):
@@ -118,7 +145,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/books", response_model=list[Book])
+@app.get("/books", response_model=list[Book], dependencies=[Depends(verify_api_key)])
 def list_books():
     with engine.connect() as connection:
         return [dict(row) for row in connection.execute(
@@ -126,13 +153,14 @@ def list_books():
         ).mappings().all()]
 
 
-@app.get("/books/{book_id}", response_model=Book)
+@app.get("/books/{book_id}", response_model=Book, dependencies=[Depends(verify_api_key)])
 def get_book(book_id: int):
     with engine.connect() as connection:
         return get_record(connection, book_id)
 
 
-@app.post("/books", response_model=Book, status_code=status.HTTP_201_CREATED)
+
+@app.post("/books", response_model=Book, status_code=status.HTTP_201_CREATED, dependencies=[Depends(verify_api_key)])
 def create_book(book: BookInput):
     try:
         with engine.begin() as connection:
@@ -143,7 +171,7 @@ def create_book(book: BookInput):
         raise HTTPException(status_code=409, detail="Ta ksiazka jest juz na polce")
 
 
-@app.put("/books/{book_id}", response_model=Book)
+@app.put("/books/{book_id}", response_model=Book, dependencies=[Depends(verify_api_key)])
 def update_book(book_id: int, book: BookInput):
     try:
         with engine.begin() as connection:
@@ -157,7 +185,8 @@ def update_book(book_id: int, book: BookInput):
         raise HTTPException(status_code=409, detail="Ta ksiazka jest juz na polce")
 
 
-@app.delete("/books/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
+
+@app.delete("/books/{book_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(verify_api_key)])
 def delete_book(book_id: int):
     with engine.begin() as connection:
         result = connection.execute(
