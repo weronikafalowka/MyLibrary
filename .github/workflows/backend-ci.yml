@@ -3,9 +3,9 @@ name: MyLibrary Backend CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, vercel-deployment]
   pull_request:
-    branches: [master]
+    branches: [master, vercel-deployment]
   workflow_dispatch:
 
 jobs:
@@ -34,6 +34,9 @@ jobs:
 
       - name: Testy backendu
         run: python -m pytest tests/test_api.py -v
+
+      - name: Test autoryzacji API
+        run: python -m pytest tests/test_api_auth.py -v
 
       - name: Uruchom serwer FastAPI
         run: |
